@@ -93,3 +93,20 @@ public class ReviewTests
         Assert.Equal(MeasurementMethod.None, outside.DistanceMethod);
     }
 }
+
+public class FfmpegHeaderTests
+{
+    [Fact]
+    public void Parses_studio_8k_hevc_header()
+    {
+        const string s = """
+          Duration: 00:04:49.06, start: 0.000000, bitrate: 120217 kb/s
+          Stream #0:0[0x1](und): Video: hevc (Main) (hvc1 / 0x31637668), yuv420p(tv, bt709), 7680x3840, 120215 kb/s, 29.97 fps, 29.97 tbr, 30k tbn (default)
+            Side data:
+          Stream #0:1[0x2](und): Audio: aac (LC) (mp4a / 0x6134706D), 48000 Hz, stereo, fltp, 125 kb/s (default)
+        """;
+        var h = Windspection.Core.Insta360.FfmpegHeader.Parse(s)!;
+        Assert.Equal(7680, h.Width); Assert.Equal(3840, h.Height);
+        Assert.Equal(29.97, h.Fps, 2); Assert.Equal(289.06, h.DurationSeconds, 2);
+    }
+}

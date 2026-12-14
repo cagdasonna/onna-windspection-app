@@ -10,7 +10,7 @@ public sealed record VideoInfo(int Width, int Height, double Fps, double Duratio
 /// Decodes an equirectangular video with ffmpeg.exe (hardware decoding when available) and
 /// hands out raw BGRA frames. Playback runs at a reduced size (default 3840×1920) so 8K HEVC
 /// stays smooth; a paused frame is grabbed again at full size for detail.
-/// ffmpeg.exe / ffprobe.exe are looked up next to the app, then on PATH.
+/// ffmpeg.exe is looked up next to the app, then on PATH.
 /// </summary>
 public sealed class FfmpegFrameSource : IDisposable
 {
@@ -31,24 +31,20 @@ public sealed class FfmpegFrameSource : IDisposable
         return File.Exists(local) ? local : name;
     }
 
+    /// <summary>Reads size, frame rate and duration from ffmpeg's own header dump (no ffprobe needed).</summary>
     public static async Task<VideoInfo> ProbeAsync(string path)
     {
-        var psi = new ProcessStartInfo(Tool("ffprobe"))
+        var psi = new ProcessStartInfo(Tool("ffmpeg"))
         {
-            RedirectStandardOutput = true, UseShellExecute = false, CreateNoWindow = true,
+            RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true,
         };
-        foreach (var a in new[] { "-v", "error", "-select_streams", "v:0", "-show_entries",
-                                  "stream=width,height,r_frame_rate:format=duration", "-of", "default=nw=1", path })
-            psi.ArgumentList.Add(a);
-        using var p = Process.Start(psi)!;
-        var text = await p.StandardOutput.ReadToEndAsync();
+        foreach (var a in new[] { "-hide_banner", "-i", path }) psi.ArgumentList.Add(a);
+        using var p = Process.Start(psi) ?? throw new InvalidOperationException("ffmpeg başlatılamadı.");
+        var text = await p.StandardError.ReadToEndAsync();
         await p.WaitForExitAsync();
-        var kv = text.Split('\n', StringSplitOptions.RemoveEmptyEntries)
-                     .Select(l => l.Trim().Split('=', 2)).Where(x => x.Length == 2)
-                     .GroupBy(x => x[0]).ToDictionary(g => g.Key, g => g.First()[1]);
-        double Rate(string r) { var s = r.Split('/'); return s.Length == 2 ? double.Parse(s[0], CultureInfo.InvariantCulture) / double.Parse(s[1], CultureInfo.InvariantCulture) : double.Parse(r, CultureInfo.InvariantCulture); }
-        return new VideoInfo(int.Parse(kv["width"]), int.Parse(kv["height"]), Rate(kv["r_frame_rate"]),
-                             double.Parse(kv["duration"], CultureInfo.InvariantCulture));
+        return Windspection.Core.Insta360.FfmpegHeader.Parse(text) is { } h
+            ? new VideoInfo(h.Width, h.Height, h.Fps, h.DurationSeconds)
+            : throw new InvalidOperationException("Video bilgisi okunamadı:\n" + text);
     }
 
     /// <summary>Starts real-time playback from <paramref name="startSeconds"/>.</summary>
