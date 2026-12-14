@@ -1,0 +1,95 @@
+using Windspection.Core.Domain;
+using Windspection.Core.Geometry;
+using Windspection.Core.Measurement;
+using Windspection.Core.Review;
+using Xunit;
+
+public class ReviewTests
+{
+    private const double Aspect = 16.0 / 9.0;
+
+    [Fact]
+    public void Drawn_rectangle_outline_comes_back_to_the_same_screen_corners()
+    {
+        var view = new ViewDirection(-36, -25, 70);
+        var rect = EquirectRect.FromScreen(view, Aspect, -0.4, -0.2, 0.3, 0.5);
+        var lines = PerspectiveRenderer.Outline(rect, view, Aspect);
+        Assert.Single(lines);
+        var pts = lines[0];
+        Assert.Equal(4 * 16 + 1, pts.Count);
+        void Near((double X, double Y) p, double x, double y) { Assert.InRange(p.X, x - 1e-6, x + 1e-6); Assert.InRange(p.Y, y - 1e-6, y + 1e-6); }
+        Near(pts[0], -0.4, -0.2);
+        Near(pts[16], 0.3, -0.2);
+        Near(pts[32], 0.3, 0.5);
+        Near(pts[48], -0.4, 0.5);
+        // a screen edge is a great circle, so the midpoints stay on the straight screen edge
+        Assert.All(pts.Take(17), p => Assert.InRange(p.Sy, -0.2 - 1e-6, -0.2 + 1e-6));
+        Assert.InRange(pts[8].Sx, -0.4, 0.3);
+    }
+
+    [Fact]
+    public void Outline_after_panning_keeps_the_box_on_the_same_place_of_the_sphere()
+    {
+        var drawnFrom = new ViewDirection(10, 5, 60);
+        var rect = EquirectRect.FromScreen(drawnFrom, Aspect, -0.1, -0.1, 0.1, 0.1);
+        var other = new ViewDirection(25, -10, 100);
+        var centre = other.DirectionToScreen(rect.CenterDirection(), Aspect)!.Value;
+        var pts = PerspectiveRenderer.Outline(rect, other, Aspect).Single();
+        Assert.InRange(pts.Average(p => p.Sx), centre.Sx - 0.02, centre.Sx + 0.02);
+        Assert.InRange(pts.Average(p => p.Sy), centre.Sy - 0.02, centre.Sy + 0.02);
+    }
+
+    [Fact]
+    public void Outline_is_cut_where_the_box_goes_behind_the_camera()
+    {
+        var rect = EquirectRect.FromScreen(new ViewDirection(0, 0, 90), Aspect, -0.5, -0.5, 0.5, 0.5);
+        Assert.Empty(PerspectiveRenderer.Outline(rect, new ViewDirection(180, 0, 90), Aspect));
+        var side = PerspectiveRenderer.Outline(rect, new ViewDirection(80, 0, 120), Aspect);
+        Assert.NotEmpty(side);
+        Assert.All(side.SelectMany(l => l), p => Assert.True(double.IsFinite(p.Sx)));
+    }
+
+    [Fact]
+    public void Renderer_puts_the_view_centre_at_the_screen_centre()
+    {
+        // 360×180 equirect where each pixel's blue channel = column, green = row
+        const int w = 360, h = 180;
+        var src = new byte[w * h * 4];
+        for (var y = 0; y < h; y++) for (var x = 0; x < w; x++)
+        { var i = (y * w + x) * 4; src[i] = (byte)(x * 255 / w); src[i + 1] = (byte)(y * 255 / h); src[i + 3] = 255; }
+        var view = new ViewDirection(-90, 30, 60);  // looking left and up
+        var outW = 64; var outH = 36;
+        var img = PerspectiveRenderer.Render(src, w, h, view, outW, outH);
+        var c = ((outH / 2) * outW + outW / 2) * 4;
+        var expect = EquirectPoint.FromAngles(-90, 30);   // u=0.25, v=1/3
+        Assert.InRange(img[c], expect.U * 255 - 4, expect.U * 255 + 4);
+        Assert.InRange(img[c + 1], expect.V * 255 - 4, expect.V * 255 + 4);
+    }
+
+    [Fact]
+    public void Finding_takes_the_lcd_reading_through_the_master_offset()
+    {
+        var rec = new Recording { MasterOffsetSeconds = 16.38 };
+        var curve = new DistanceCurve(new[]
+        {
+            new DistanceSample { TimeSeconds = 136.1, DistanceM = 37.75, Source = DistanceSource.LcdOcr },
+            new DistanceSample { TimeSeconds = 140.1, DistanceM = 39.40, Source = DistanceSource.LcdOcr },
+        });
+        var type = FindingCatalog.Find("KREMA")!;
+        var view = new ViewDirection(0, 60, 90);
+        var rect = EquirectRect.FromScreen(view, Aspect, -0.1, -0.1, 0.1, 0.1);
+
+        var exact = FindingFactory.Create(rec, Guid.Empty, type, view, rect, 120.0, curve, Array.Empty<Finding>());
+        Assert.Equal(37.75, exact.DistanceFromRootM);
+        Assert.Equal(MeasurementMethod.LcdOcr, exact.DistanceMethod);
+        Assert.Equal(SurfaceZone.Ceiling, exact.Surface);
+        Assert.Equal(type.Title + " 1", exact.Title);
+
+        var between = FindingFactory.Create(rec, Guid.Empty, type, view, rect, 122.0, curve, new[] { exact });
+        Assert.Equal(MeasurementMethod.Interpolated, between.DistanceMethod);
+        Assert.Equal(2, between.Number);
+
+        var outside = FindingFactory.Create(rec, Guid.Empty, type, view, rect, 10.0, curve, Array.Empty<Finding>());
+        Assert.Equal(MeasurementMethod.None, outside.DistanceMethod);
+    }
+}

@@ -29,3 +29,14 @@ dotnet run --project src/Windspection.App
 - Konvansiyon: U = 0.5 ileri (robot yönü), V = 0 yukarı; yaw sağa pozitif, pitch yukarı pozitif.
 - Metraj robot LCD'sinden okunur; ara değer (Interpolated) ayrıca işaretlenir, ekip tam LCD değerini ister.
 - Portal API en son yapılacak; `IPortalClient` + `FileExportPortalClient` (JSON'a yazan yer tutucu) hazır.
+
+## İnceleme ekranı (360°)
+
+Ana pencerede **İnceleme (360°)** → **Video aç…** (Studio çıktısı `…-360.mp4`).
+
+- Sürükle: etrafa bak · Tekerlek: yakınlaş · **Shift+sürükle** veya **R**: dikdörtgen çiz → bulgu formu
+- Space oynat/duraklat · ←/→ 1 sn · listede çift tık: bulgunun zamanına ve bakış yönüne git
+- Metraj: `tools/lcd-ocr` çıktısı (`…-360.lcd.json`) videonun yanındaysa otomatik yüklenir; bulgu
+  ±0,5 sn içindeki ekran okumasını alır, yoksa "tahmin" ya da elle girilir.
+- Gereken: `ffmpeg.exe` ve `ffprobe.exe` uygulama klasöründe veya PATH'te.
+- Oynatma 3840×1920'de, duraklatınca kare tam çözünürlükte (≤ 8192 px) yeniden çözülür.

@@ -52,4 +52,6 @@ public partial class MainWindow : Window
         Status.Text = $"Liste: {(_list is null ? "seçilmedi" : $"{_list.Sites.Count} saha, {_list.Turbines.Count()} türbin, {plan.Count} planlı koşu")}. "
                     + $"Kayıt: {_files.Count}. Eşleşen: {proposals.Count(p => p.Run is not null)}.{warn}";
     }
+
+    private void OnOpenReview(object sender, RoutedEventArgs e) => new Review.ReviewWindow { Owner = this }.Show();
 }
