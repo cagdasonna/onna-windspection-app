@@ -168,7 +168,12 @@ public class Recording : Entity
     public string? Lens0Path { get; set; }
     public string? Lens1Path { get; set; }
     public string? LrvPath { get; set; }
-    public string? MasterPath { get; set; }          // stitched 6K equirectangular mp4
+    public string? MasterPath { get; set; }          // stitched equirectangular mp4 (Studio: 5888x2944 or 7680x3840)
+    /// <summary>
+    /// Master (stitched) time = lens time - this offset. Insta360 Studio trims the start
+    /// (Akyel2 T1-A-LE: 16.4 s). Found by audio cross-correlation of master vs lens file.
+    /// </summary>
+    public double MasterOffsetSeconds { get; set; }
     public string? PortalCopyPath { get; set; }      // 4K/2K copy for the Portal
     public string? MasterSha256 { get; set; }
     public double? DurationSeconds { get; set; }
