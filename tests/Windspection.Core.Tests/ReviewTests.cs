@@ -110,3 +110,39 @@ public class FfmpegHeaderTests
         Assert.Equal(29.97, h.Fps, 2); Assert.Equal(289.06, h.DurationSeconds, 2);
     }
 }
+
+public class LcdOcrTests
+{
+    private static Windspection.Core.Domain.DistanceSample S(double t, double m) => new() { TimeSeconds = t, DistanceM = m };
+
+    [Fact]
+    public void Embedded_digit_bank_loads()
+    {
+        var bank = Windspection.Core.Measurement.LcdDigitBank.Default();
+        Assert.Equal(440, bank.Reference.Width);
+        Assert.True(bank.Samples.Count >= 10);
+    }
+
+    [Fact]
+    public void Glare_island_that_the_robot_could_not_drive_to_is_dropped()
+    {
+        var s = new List<Windspection.Core.Domain.DistanceSample>();
+        for (var t = 10.0; t < 20; t += 0.5) s.Add(S(t, 54.5));                 // blown-out display at start
+        for (var t = 45.0; t < 120; t += 0.5) s.Add(S(t, 2 + (t - 45) * 0.4));  // real drive
+        s.Add(S(80, 3.0));                                                        // single misread
+        var kept = Windspection.Core.Measurement.LcdReader.DrivableIslands(s);
+        Assert.DoesNotContain(kept, x => x.DistanceM > 40);
+        Assert.DoesNotContain(kept, x => x.TimeSeconds == 80 && x.DistanceM == 3.0);
+        Assert.True(kept.Count >= 140);
+    }
+
+    [Fact]
+    public void Audio_offset_is_found()
+    {
+        var rnd = new Random(1);
+        var lens = Enumerable.Range(0, 4000 * 100).Select(_ => (short)0).ToArray();
+        for (var i = 0; i < lens.Length; i += 400) { var amp = rnd.Next(0, 20000); for (var j = 0; j < 400 && i + j < lens.Length; j++) lens[i + j] = (short)(j % 2 == 0 ? amp : -amp); }
+        var master = lens.Skip(4000 * 16 + 1600).Take(4000 * 70).ToArray();     // Studio trimmed 16.4 s
+        Assert.Equal(16.4, Windspection.Core.Measurement.AudioSync.MasterOffsetSeconds(master, lens, 4000), 1);
+    }
+}

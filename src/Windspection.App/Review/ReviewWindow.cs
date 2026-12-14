@@ -28,7 +28,7 @@ public sealed class ReviewWindow : Window
     private readonly Slider _timeline = new() { Minimum = 0, Margin = new Thickness(8, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
     private readonly TextBlock _time = new() { Foreground = Brushes.White, VerticalAlignment = VerticalAlignment.Center, Width = 150 };
     private readonly TextBlock _status = new() { Foreground = Brushes.LightGray, Margin = new Thickness(8, 4, 8, 4) };
-    private readonly ToggleButton _drawToggle = new() { Content = "▭ Dikdörtgen (R)", Padding = new Thickness(10, 4, 10, 4), Margin = new Thickness(0, 0, 6, 0) };
+    private readonly ToggleButton _drawToggle = new() { Content = "✚ İşaretle (R)", Padding = new Thickness(10, 4, 10, 4), Margin = new Thickness(0, 0, 6, 0) };
     private readonly Button _play = new() { Content = "▶", Width = 40, Margin = new Thickness(0, 0, 6, 0) };
     private readonly ListBox _list = new() { Background = new SolidColorBrush(Color.FromRgb(17, 24, 39)), Foreground = Brushes.White, BorderThickness = new Thickness(0) };
     private readonly FfmpegFrameSource _source = new();
@@ -53,7 +53,6 @@ public sealed class ReviewWindow : Window
         }
         var bar = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(8) };
         bar.Children.Add(B("Video aç…", async (_, _) => await OpenVideo()));
-        bar.Children.Add(B("Metraj dosyası…", (_, _) => OpenDistance()));
         bar.Children.Add(_play);
         bar.Children.Add(B("−1 sn", async (_, _) => await SeekTo(_current - 1)));
         bar.Children.Add(B("+1 sn", async (_, _) => await SeekTo(_current + 1)));
@@ -85,8 +84,8 @@ public sealed class ReviewWindow : Window
         _view.RectangleDrawn += OnRectangleDrawn;
         CompositionTarget.Rendering += OnRendering;
         PreviewKeyDown += OnKey;
-        Closed += (_, _) => { CompositionTarget.Rendering -= OnRendering; _source.Dispose(); };
-        _status.Text = "Video aç: Studio'dan çıkan …-360.mp4. Sürükle: bak · Tekerlek: yakınlaş · Shift+sürükle veya R: bulgu çiz.";
+        Closed += (_, _) => { _prepCts?.Cancel(); CompositionTarget.Rendering -= OnRendering; _source.Dispose(); };
+        _status.Text = "Video aç: Studio'dan çıkan …-360.mp4. Sürükle: bak · Tekerlek: yakınlaş · Shift+sürükle veya İşaretle (R): bulgu işaretle.";
     }
 
     // ---- loading ------------------------------------------------------------------------------
@@ -104,33 +103,56 @@ public sealed class ReviewWindow : Window
         _timeline.Maximum = _info.DurationSeconds;
         Title = $"İnceleme (360°) – {Path.GetFileName(dlg.FileName)}";
         _status.Text = $"{_info.Width}×{_info.Height}, {_info.Fps:0.##} fps, {TimeSpan.FromSeconds(_info.DurationSeconds):mm\\:ss}";
-        // A metraj file next to the video is picked up automatically.
-        var guess = Path.ChangeExtension(dlg.FileName, ".lcd.json");
-        if (File.Exists(guess)) LoadDistance(guess);
+        _ = PrepareDistanceAsync(dlg.FileName);
         await SeekTo(0);
     }
 
-    private void OpenDistance()
+    private CancellationTokenSource? _prepCts;
+
+    /// <summary>
+    /// Reads the robot display from the rear-lens file next to the video, in the background.
+    /// The video can be watched meanwhile; findings drawn before it finishes get their distance
+    /// filled in when it does.
+    /// </summary>
+    private async Task PrepareDistanceAsync(string masterPath)
     {
-        var dlg = new OpenFileDialog { Filter = "LCD metraj (*.json)|*.json" };
-        if (dlg.ShowDialog(this) == true) LoadDistance(dlg.FileName);
+        _prepCts?.Cancel();
+        _prepCts = new CancellationTokenSource();
+        var ct = _prepCts.Token;
+        _curve = null;
+        var lens = LcdPreparation.FindRearLens(masterPath);
+        if (lens is null)
+        {
+            _status.Text = "Metraj: videonun klasöründe arka lens dosyası (VID_…_10_…insv) yok; metraj elle girilecek.";
+            return;
+        }
+        try
+        {
+            var result = LcdPreparation.TryLoadCached(lens)
+                         ?? await LcdPreparation.RunAsync(masterPath, lens, new Progress<string>(m => _status.Text = m), ct);
+            if (ct.IsCancellationRequested) return;
+            _recording.MasterOffsetSeconds = result.MasterOffsetSeconds;
+            _curve = new DistanceCurve(result.Samples);
+            var first = result.Samples.FirstOrDefault()?.TimeSeconds - result.MasterOffsetSeconds;
+            var last = result.Samples.LastOrDefault()?.TimeSeconds - result.MasterOffsetSeconds;
+            _status.Text = result.Samples.Count == 0
+                ? "Metraj: robot ekranı okunamadı; metraj elle girilecek."
+                : $"Metraj hazır: {result.Samples.Count} ekran okuması ({TimeSpan.FromSeconds(Math.Max(0, first ?? 0)):mm\\:ss}–{TimeSpan.FromSeconds(Math.Max(0, last ?? 0)):mm\\:ss}), Studio kayması {result.MasterOffsetSeconds:0.0} sn.";
+            FillMissingDistances();
+            UpdateTimeLabel();
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex) { _status.Text = "Metraj okunamadı: " + ex.Message; }
     }
 
-    /// <summary>Reads the output of tools/lcd-ocr: {"samples":[{"t":..,"m":..,"conf":..}], "master_offset_s": ..}.</summary>
-    private void LoadDistance(string path)
+    /// <summary>Findings drawn before the display was read get their distance now.</summary>
+    private void FillMissingDistances()
     {
-        using var doc = JsonDocument.Parse(File.ReadAllText(path));
-        var samples = doc.RootElement.GetProperty("samples").EnumerateArray().Select(s => new DistanceSample
-        {
-            TimeSeconds = s.GetProperty("t").GetDouble(),
-            DistanceM = s.GetProperty("m").GetDouble(),
-            Confidence = s.TryGetProperty("conf", out var c) ? c.GetDouble() : null,
-            Source = DistanceSource.LcdOcr,
-        }).ToList();
-        if (doc.RootElement.TryGetProperty("master_offset_s", out var off)) _recording.MasterOffsetSeconds = off.GetDouble();
-        _curve = new DistanceCurve(samples);
-        _status.Text = $"Metraj: {samples.Count} ekran okuması, master kayması {_recording.MasterOffsetSeconds:0.00} sn.";
-        UpdateTimeLabel();
+        if (_curve is null) return;
+        foreach (var f in _findings.Where(f => f.DistanceMethod == MeasurementMethod.None))
+            if (_curve.At(FindingFactory.LensTime(_recording, f.VideoTimeSeconds), FindingFactory.ExactReadingWindowSeconds) is { } d)
+            { f.DistanceFromRootM = Math.Round(d.DistanceM, 2); f.DistanceMethod = d.Method; }
+        RefreshList();
     }
 
     // ---- playback -------------------------------------------------------------------------
@@ -254,12 +276,12 @@ public sealed class ReviewWindow : Window
         _list.Items.Clear();
         foreach (var f in _findings.OrderBy(f => f.DistanceFromRootM))
         {
-            var method = f.DistanceMethod switch { MeasurementMethod.LcdOcr => "ekran", MeasurementMethod.Interpolated => "tahmin", _ => "elle" };
+            var method = f.DistanceMethod switch { MeasurementMethod.LcdOcr => "ekran", MeasurementMethod.Interpolated => "tahmin", MeasurementMethod.None => "yok", _ => "elle" };
             _list.Items.Add(new ListBoxItem
             {
                 Tag = f,
                 Foreground = Brushes.White,
-                Content = $"{f.Severity.Label()}  {f.Title}\n   {f.DistanceFromRootM.ToString("0.00", CultureInfo.GetCultureInfo("tr-TR"))} m ({method}) · {TimeSpan.FromSeconds(f.VideoTimeSeconds):mm\\:ss\\.f} · {SurfaceClassifier.Turkish(f.Surface)}",
+                Content = $"{f.Severity.Label()}  {f.Title}\n   {(f.DistanceMethod == MeasurementMethod.None ? "metraj yok" : f.DistanceFromRootM.ToString("0.00", CultureInfo.GetCultureInfo("tr-TR")) + $" m ({method})")} · {TimeSpan.FromSeconds(f.VideoTimeSeconds):mm\\:ss\\.f} · {SurfaceClassifier.Turkish(f.Surface)}",
                 Padding = new Thickness(8, 4, 8, 4),
             });
         }

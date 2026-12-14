@@ -35,7 +35,7 @@ public sealed class FindingDialog : Window
         {
             MeasurementMethod.LcdOcr => "Robot ekranından okundu (±0,5 sn).",
             MeasurementMethod.Interpolated => "Yakında ekran okuması yok: iki okuma arasından tahmin. Kontrol et.",
-            _ => "Metraj bulunamadı: robot ekranındaki değeri yaz.",
+            _ => "Bu an için ekran okuması yok (ya da henüz hazırlanıyor). Boş bırakırsan okuma bitince dolar; istersen elle yaz.",
         };
         _description.Text = draft.Description;
         _type.SelectionChanged += (_, _) => OnTypeChanged();
@@ -74,9 +74,17 @@ public sealed class FindingDialog : Window
 
     private bool Apply()
     {
+        if (string.IsNullOrWhiteSpace(_distance.Text))
+        {
+            // Left empty: filled from the robot display once it has been read, or typed later.
+            _f.DistanceMethod = MeasurementMethod.None;
+            _f.Severity = (Severity)((ComboBoxItem)_cat.SelectedItem).Tag;
+            _f.Description = _description.Text.Trim();
+            return true;
+        }
         if (!double.TryParse(_distance.Text.Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out var m))
         {
-            MessageBox.Show(this, "Kökten mesafeyi metre olarak yaz (ör. 23,72).", "Metraj eksik");
+            MessageBox.Show(this, "Kökten mesafeyi metre olarak yaz (ör. 23,72) ya da boş bırak.", "Metraj");
             return false;
         }
         if (Math.Abs(m - _f.DistanceFromRootM) > 0.005 || _f.DistanceMethod == MeasurementMethod.None)

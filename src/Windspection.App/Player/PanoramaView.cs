@@ -38,7 +38,19 @@ public sealed class PanoramaView : Grid
     public event Action<EquirectRect, ViewDirection>? RectangleDrawn;
     public event Action<ViewDirection>? ViewChanged;
 
-    public bool DrawMode { get; set; }
+    private bool _drawMode;
+    /// <summary>When on, a left-drag draws a finding rectangle instead of looking around.</summary>
+    public bool DrawMode
+    {
+        get => _drawMode;
+        set { _drawMode = value; UpdateCursor(); }
+    }
+
+    private void UpdateCursor()
+    {
+        if (_dragStart is not null && !_drawing) { Cursor = HandCursors.Grabbing; return; }
+        Cursor = _drawMode || _drawing || Keyboard.Modifiers.HasFlag(ModifierKeys.Shift) ? Cursors.Cross : HandCursors.OpenHand;
+    }
 
     public ViewDirection View
     {
@@ -82,6 +94,10 @@ public sealed class PanoramaView : Grid
         MouseLeftButtonDown += OnDown;
         MouseMove += OnMove;
         MouseLeftButtonUp += OnUp;
+        Cursor = HandCursors.OpenHand;
+        MouseEnter += (_, _) => UpdateCursor();
+        PreviewKeyDown += (_, e) => { if (e.Key is Key.LeftShift or Key.RightShift) UpdateCursor(); };
+        PreviewKeyUp += (_, e) => { if (e.Key is Key.LeftShift or Key.RightShift) UpdateCursor(); };
         MouseWheel += (_, e) => View = _view with { HorizontalFovDeg = _view.HorizontalFovDeg * (e.Delta > 0 ? 0.9 : 1.1) };
     }
 
@@ -149,6 +165,7 @@ public sealed class PanoramaView : Grid
         _dragStart = e.GetPosition(this);
         _drawing = DrawMode || Keyboard.Modifiers.HasFlag(ModifierKeys.Shift);
         CaptureMouse();
+        UpdateCursor();
         if (_drawing)
         {
             Canvas.SetLeft(_rubber, _dragStart.Value.X); Canvas.SetTop(_rubber, _dragStart.Value.Y);
@@ -158,7 +175,7 @@ public sealed class PanoramaView : Grid
 
     private void OnMove(object sender, MouseEventArgs e)
     {
-        if (_dragStart is not { } start || e.LeftButton != MouseButtonState.Pressed) return;
+        if (_dragStart is not { } start || e.LeftButton != MouseButtonState.Pressed) { UpdateCursor(); return; }
         var p = e.GetPosition(this);
         if (_drawing)
         {
@@ -189,6 +206,7 @@ public sealed class PanoramaView : Grid
             }
         }
         _dragStart = null; _drawing = false;
+        UpdateCursor();
     }
 
     // ---- overlay ----------------------------------------------------------------------------
