@@ -38,6 +38,18 @@ public sealed class DistanceCurve
         return (before.DistanceM + t * (after.DistanceM - before.DistanceM), MeasurementMethod.Interpolated);
     }
 
+    /// <summary>Robot speed (m/s, always positive) around a time, from a straight-line fit of the readings within ±window.</summary>
+    public double? SpeedAt(double timeSeconds, double windowSeconds = 5)
+    {
+        var w = _samples.Where(s => Math.Abs(s.TimeSeconds - timeSeconds) <= windowSeconds).ToList();
+        if (w.Count < 4) return null;
+        double mt = w.Average(s => s.TimeSeconds), md = w.Average(s => s.DistanceM);
+        double num = w.Sum(s => (s.TimeSeconds - mt) * (s.DistanceM - md)), den = w.Sum(s => (s.TimeSeconds - mt) * (s.TimeSeconds - mt));
+        if (den < 1e-9) return null;
+        var v = Math.Abs(num / den);
+        return v < 0.02 ? null : v;   // standing still: no baseline, no triangulation
+    }
+
     private static MeasurementMethod MethodFor(DistanceSource s) => s switch
     {
         DistanceSource.LcdOcr => MeasurementMethod.LcdOcr,

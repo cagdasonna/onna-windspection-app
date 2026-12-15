@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
 using Windspection.Core.Domain;
+using Windspection.Core.Measurement;
 
 namespace Windspection.App.Review;
 
@@ -19,12 +20,14 @@ public sealed class FindingDialog : Window
     private readonly TextBlock _distanceNote = new() { Opacity = 0.7, Margin = new Thickness(0, 0, 0, 8), TextWrapping = TextWrapping.Wrap };
     private readonly TextBox _width = new() { Width = 90, Margin = new Thickness(0, 0, 12, 0) };
     private readonly TextBox _length = new() { Width = 90 };
+    private readonly TextBlock _sizeNote = new() { Opacity = 0.7, Margin = new Thickness(0, 0, 0, 8), TextWrapping = TextWrapping.Wrap };
+    private bool _fillingEstimate;
     private string _generated = "";
     private double? _lcdValue;
     private MeasurementMethod _lcdMethod;
     private readonly TextBox _description = new() { AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, Height = 90, Margin = new Thickness(0, 0, 0, 12) };
 
-    public FindingDialog(Finding draft, IReadOnlyList<Finding> existingInSection)
+    public FindingDialog(Finding draft, IReadOnlyList<Finding> existingInSection, Task<SizeEstimate?>? sizeEstimate = null)
     {
         _f = draft; _existing = existingInSection;
         Title = "Yeni bulgu"; Width = 420; SizeToContent = SizeToContent.Height;
@@ -73,12 +76,31 @@ public sealed class FindingDialog : Window
         var size = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 8) };
         size.Children.Add(_width); size.Children.Add(new TextBlock { Text = "×", Margin = new Thickness(0, 0, 12, 0), VerticalAlignment = VerticalAlignment.Center }); size.Children.Add(_length);
         panel.Children.Add(size);
+        panel.Children.Add(_sizeNote);
         Label("Açıklama"); panel.Children.Add(_description);
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
         buttons.Children.Add(ok); buttons.Children.Add(cancel);
         panel.Children.Add(buttons);
         Content = panel;
         Loaded += (_, _) => _type.Focus();
+        if (sizeEstimate is not null) _ = ShowEstimateAsync(sizeEstimate);
+        else _sizeNote.Text = "Otomatik ölçüm için metraj gerekli (robot ilerlerken).";
+    }
+
+    private async Task ShowEstimateAsync(Task<SizeEstimate?> task)
+    {
+        _sizeNote.Text = "Boyut robotun hareketinden ölçülüyor…";
+        var e = await task;
+        if (e is null) { _sizeNote.Text = "Otomatik ölçülemedi (robot duruyor, metraj yok ya da bölge takip edilemedi). Elle yaz."; return; }
+        var cm = (e.RangeM * 100).ToString("0", CultureInfo.InvariantCulture);
+        var note = $"Tahmini: kameraya ≈{cm} cm, ölçümler arası fark %{e.SpreadPercent:0}. Kontrol et; değiştirirsen elle sayılır.";
+        if (_width.Text.Length > 0 || _length.Text.Length > 0) { _sizeNote.Text = note + " (Sen yazdığın için doldurmadım: " + $"{e.WidthMm:0} × {e.LengthMm:0} mm)"; return; }
+        _fillingEstimate = true;
+        _width.Text = e.WidthMm.ToString("0", CultureInfo.InvariantCulture);
+        _length.Text = e.LengthMm.ToString("0", CultureInfo.InvariantCulture);
+        _fillingEstimate = false;
+        _f.SizeMethod = MeasurementMethod.GeometryEstimate;
+        _sizeNote.Text = note;
     }
 
     private void OnTypeChanged()
@@ -98,7 +120,8 @@ public sealed class FindingDialog : Window
     {
         _f.WidthMm = Mm(_width.Text);
         _f.LengthMm = Mm(_length.Text);
-        _f.SizeMethod = _f.WidthMm is null && _f.LengthMm is null ? MeasurementMethod.None : MeasurementMethod.Manual;
+        _f.SizeMethod = _f.WidthMm is null && _f.LengthMm is null ? MeasurementMethod.None
+                      : _fillingEstimate ? MeasurementMethod.GeometryEstimate : MeasurementMethod.Manual;
         Regenerate(force: false);
     }
 

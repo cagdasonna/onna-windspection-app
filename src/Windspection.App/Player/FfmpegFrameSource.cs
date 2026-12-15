@@ -109,6 +109,36 @@ public sealed class FfmpegFrameSource : IDisposable
         return buf;
     }
 
+    /// <summary>
+    /// Decodes <paramref name="count"/> gray frames starting at <paramref name="seconds"/>, taking
+    /// every <paramref name="every"/>-th frame. Used for measuring a finding from robot motion.
+    /// </summary>
+    public static async Task<List<byte[]>> GrabGrayFramesAsync(string path, double seconds, int count, int every, int width, int height)
+    {
+        var psi = new ProcessStartInfo(Tool("ffmpeg"))
+        {
+            RedirectStandardOutput = true, UseShellExecute = false, CreateNoWindow = true,
+        };
+        foreach (var a in new[] { "-v", "error", "-hwaccel", "auto", "-ss", seconds.ToString("0.000", CultureInfo.InvariantCulture), "-i", path, "-an", "-sn",
+                                  "-vf", $"select='not(mod(n\\,{every}))',scale={width}:{height}:flags=bilinear,format=gray",
+                                  "-fps_mode", "passthrough", "-frames:v", count.ToString(CultureInfo.InvariantCulture),
+                                  "-f", "rawvideo", "-pix_fmt", "gray", "-" })
+            psi.ArgumentList.Add(a);
+        using var p = Process.Start(psi) ?? throw new InvalidOperationException("ffmpeg başlatılamadı.");
+        var frames = new List<byte[]>();
+        await Task.Run(() =>
+        {
+            while (frames.Count < count)
+            {
+                var buf = new byte[width * height];
+                if (!ReadExactly(p.StandardOutput.BaseStream, buf)) break;
+                frames.Add(buf);
+            }
+        });
+        await p.WaitForExitAsync();
+        return frames;
+    }
+
     private static Process Launch(string path, double seconds, int width, int height, bool realtime, int? frames)
     {
         var psi = new ProcessStartInfo(Tool("ffmpeg"))

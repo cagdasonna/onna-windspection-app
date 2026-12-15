@@ -146,3 +146,27 @@ public class LcdOcrTests
         Assert.Equal(16.4, Windspection.Core.Measurement.AudioSync.MasterOffsetSeconds(master, lens, 4000), 1);
     }
 }
+
+public class MotionStereoTests
+{
+    [Fact]
+    public void Triangulates_a_wall_point_from_straight_motion_and_flips_a_backwards_axis()
+    {
+        var axis = new Windspection.Core.Geometry.Vec3(0, 0, 1);
+        var point = new Windspection.Core.Geometry.Vec3(0.5, 0.1, 0.2);    // 0.55 m to the side
+        var dirs = Enumerable.Range(0, 9).Select(k => new Windspection.Core.Geometry.Vec3(point.X, point.Y, point.Z - 0.04 * k).Normalized()).ToList();
+        var tri = Windspection.Core.Measurement.MotionStereo.Triangulate(dirs, axis * -1, 0.04)!.Value;   // tunnel end found the other way round
+        Assert.Equal(point.Length, tri.RangeM, 3);
+        Assert.True(tri.Axis.Z > 0);
+        Assert.True(tri.SpreadPercent < 1);
+    }
+
+    [Fact]
+    public void Size_splits_into_across_and_along_the_blade()
+    {
+        var view = new Windspection.Core.Geometry.ViewDirection(90, 0, 20);   // looking at the right wall
+        var rect = Windspection.Core.Geometry.EquirectRect.FromScreen(view, 1.0, -0.5, -0.25, 0.5, 0.25);
+        var (w, l) = Windspection.Core.Measurement.MotionStereo.Size(rect, 1.0, new Windspection.Core.Geometry.Vec3(0, 0, 1));
+        Assert.InRange(l, w * 1.7, w * 2.3);   // screen-horizontal edge runs along the blade axis
+    }
+}

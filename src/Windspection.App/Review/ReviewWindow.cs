@@ -44,7 +44,7 @@ public sealed class ReviewWindow : Window
 
     public ReviewWindow()
     {
-        Title = "İnceleme (360°) – sürüm 3"; Width = 1500; Height = 900; Background = new SolidColorBrush(Color.FromRgb(11, 18, 32));
+        Title = "İnceleme (360°) – sürüm 4"; Width = 1500; Height = 900; Background = new SolidColorBrush(Color.FromRgb(11, 18, 32));
 
         Button B(string text, RoutedEventHandler h)
         {
@@ -101,7 +101,7 @@ public sealed class ReviewWindow : Window
         _recording.Width = _info.Width; _recording.Height = _info.Height;
         _recording.FrameRate = _info.Fps; _recording.DurationSeconds = _info.DurationSeconds;
         _timeline.Maximum = _info.DurationSeconds;
-        Title = $"İnceleme (360°) – sürüm 3 – {Path.GetFileName(dlg.FileName)}";
+        Title = $"İnceleme (360°) – sürüm 4 – {Path.GetFileName(dlg.FileName)}";
         _status.Text = $"{_info.Width}×{_info.Height}, {_info.Fps:0.##} fps, {TimeSpan.FromSeconds(_info.DurationSeconds):mm\\:ss}";
         _ = PrepareDistanceAsync(dlg.FileName);
         await SeekTo(0);
@@ -240,12 +240,36 @@ public sealed class ReviewWindow : Window
         if (_recording.MasterPath is null) return;
         await Pause();
         var draft = FindingFactory.Create(_recording, Guid.Empty, _lastType, view, rect, _current, _curve, _findings);
-        var dlg = new FindingDialog(draft, _findings) { Owner = this };
+        var size = EstimateSizeAsync(rect, _current);
+        var dlg = new FindingDialog(draft, _findings, size) { Owner = this };
         if (dlg.ShowDialog() != true) return;
         _lastType = FindingCatalog.Find(draft.FindingTypeCode) ?? _lastType;
         _findings.Add(draft);
         RefreshList();
         UpdateBoxes();
+    }
+
+    /// <summary>
+    /// Measures the rectangle from the robot's motion: the next 9 frames (every 3rd), the robot's
+    /// speed from the display readings, triangulation. Null when the robot stands still, there
+    /// are no readings, or the spot cannot be followed.
+    /// </summary>
+    private async Task<SizeEstimate?> EstimateSizeAsync(EquirectRect rect, double time)
+    {
+        if (_recording.MasterPath is null || _info is null || _curve is null) return null;
+        var speed = _curve.SpeedAt(FindingFactory.LensTime(_recording, time));
+        if (speed is null) return null;
+        const int count = 9, every = 3;
+        var step = speed.Value * every / _info.Fps;
+        try
+        {
+            var (w, h) = PlaybackSize();
+            var raw = await FfmpegFrameSource.GrabGrayFramesAsync(_recording.MasterPath, time, count, every, w, h);
+            if (raw.Count < 4) return null;
+            var frames = raw.Select(b => new GrayImage(w, h, b)).ToList();
+            return await Task.Run(() => MotionStereo.Estimate(frames, rect, step));
+        }
+        catch { return null; }
     }
 
     private async Task GoTo(Finding f)
