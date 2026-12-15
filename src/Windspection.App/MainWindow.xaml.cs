@@ -14,7 +14,8 @@ public partial class MainWindow : Window
 
     private void OnPickList(object sender, RoutedEventArgs e)
     {
-        var dlg = new OpenFileDialog { Filter = "Excel (*.xlsx)|*.xlsx" };
+        var siteInfo = System.IO.Path.GetFullPath(System.IO.Path.Combine(AppContext.BaseDirectory, "..", "saha-bilgileri"));
+        var dlg = new OpenFileDialog { Filter = "Excel (*.xlsx)|*.xlsx", InitialDirectory = System.IO.Directory.Exists(siteInfo) ? siteInfo : "" };
         if (dlg.ShowDialog(this) != true) return;
         try
         {

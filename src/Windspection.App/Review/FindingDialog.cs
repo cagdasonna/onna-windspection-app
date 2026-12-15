@@ -93,6 +93,11 @@ public sealed class FindingDialog : Window
         var e = await task;
         if (e is null) { _sizeNote.Text = "Otomatik ölçülemedi (robot duruyor, metraj yok ya da bölge takip edilemedi). Elle yaz."; return; }
         var cm = (e.RangeM * 100).ToString("0", CultureInfo.InvariantCulture);
+        if (e.SpreadPercent > 20)
+        {
+            _sizeNote.Text = $"Otomatik ölçüm güvenilir çıkmadı (kareler arası fark %{e.SpreadPercent:0}; bölge desensiz olabilir). Bulgunun dokulu kısmını içine alan bir dikdörtgen dene ya da elle yaz.";
+            return;
+        }
         var note = $"Tahmini: kameraya ≈{cm} cm, ölçümler arası fark %{e.SpreadPercent:0}. Kontrol et; değiştirirsen elle sayılır.";
         if (_width.Text.Length > 0 || _length.Text.Length > 0) { _sizeNote.Text = note + " (Sen yazdığın için doldurmadım: " + $"{e.WidthMm:0} × {e.LengthMm:0} mm)"; return; }
         _fillingEstimate = true;

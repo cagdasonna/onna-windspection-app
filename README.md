@@ -40,3 +40,23 @@ Ana pencerede **İnceleme (360°)** → **Video aç…** (Studio çıktısı `�
   ±0,5 sn içindeki ekran okumasını alır, yoksa "tahmin" ya da elle girilir.
 - Gereken: `ffmpeg.exe` uygulama klasöründe veya PATH'te (ffprobe gerekmez). Dağıtım: self-contained win-x64 publish, .NET kurulumu gerekmez.
 - Oynatma 3840×1920'de, duraklatınca kare tam çözünürlükte (≤ 8192 px) yeniden çözülür.
+
+## Kurulum ve klasör düzeni (tek sürüm)
+
+```
+<kök>\
+  uygulama\            Windspection.App.exe, ffmpeg.exe, MediaSDK\ (MediaSDKTest.exe + models\)
+  saha-bilgileri\      Portal inceleme listeleri (xlsx), saha/türbin bilgileri
+  libs\                Insta360 SDK zip'leri (MediaSDK, CameraSDK, MetaData SDK)
+  test-ciktilari\      geliştirme sırasında üretilen test kareleri
+  eski\                kaldırılan eski sürümler (elle silinebilir)
+<Saha-Türbin-Kanat-Bölüm>\   kayıt klasörleri: VID_…_00_/_10_ insv, LRV, …-360.mp4
+```
+
+Güncelleme: `uygulama\Windspection.App.exe` yerinde değiştirilir; çalışan eski exe önce `eski\` altına taşınır.
+
+**360 oluştur:** İnceleme ekranında **360 oluştur…** → kayıt klasörü. MediaSDK ile 5888×2944 H.265,
+FlowState kapalı (görüntü robota sabit). Çıktı: `<klasör adı>-360.mp4` (Studio dosyası varsa `-360-sdk.mp4`), günlük `….log`.
+
+**Boyut (tahmini):** Dikdörtgen çizilince sonraki ~1 sn (15 kare) içinde dört köşe ve merkez takip edilir,
+kanat ekseni düzeltilir, köşeler metrajdan bilinen ilerlemeyle 3B'de bulunur. Kareler arası fark > %20 ise doldurulmaz.

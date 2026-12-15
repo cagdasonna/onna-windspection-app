@@ -1,7 +1,7 @@
 <Window x:Class="Windspection.App.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Onna Windspection – sürüm 4" Width="1280" Height="800" Background="#111827">
+        Title="Onna Windspection – sürüm 5" Width="1280" Height="800" Background="#111827">
   <Window.Resources>
     <Style TargetType="TextBlock"><Setter Property="Foreground" Value="#E5E7EB"/></Style>
     <Style TargetType="Button">

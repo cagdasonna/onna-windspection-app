@@ -125,15 +125,137 @@ public static class MotionStereo
         return (across * 1000, (along1 - along0) * 1000);
     }
 
+    /// <summary>
+    /// Least-squares point closest to the rays from camera positions axis·step·k along dirs[k].
+    /// Returns the point (first camera at the origin) and the RMS distance of the rays from it.
+    /// </summary>
+    public static (Vec3 Point, double RmsM) Intersect(IReadOnlyList<Vec3> dirs, Vec3 axis, double stepM)
+    {
+        var a = new double[3, 3]; var b = new double[3];
+        for (var k = 0; k < dirs.Count; k++)
+        {
+            var d = dirs[k].Normalized(); var c = axis * (stepM * k);
+            double[] dv = { d.X, d.Y, d.Z }, cv = { c.X, c.Y, c.Z };
+            for (var i = 0; i < 3; i++)
+                for (var j = 0; j < 3; j++)
+                {
+                    var m = (i == j ? 1 : 0) - dv[i] * dv[j];
+                    a[i, j] += m; b[i] += m * cv[j];
+                }
+        }
+        var p = Solve3(a, b);
+        if (p is null) return (new Vec3(0, 0, 0), double.MaxValue);
+        var point = new Vec3(p[0], p[1], p[2]);
+        double sum = 0;
+        for (var k = 0; k < dirs.Count; k++)
+        {
+            var d = dirs[k].Normalized(); var r = point + axis * (-stepM * k);
+            var perp = r + d * -r.Dot(d);
+            sum += perp.Dot(perp);
+        }
+        return (point, Math.Sqrt(sum / dirs.Count));
+    }
+
+    private static double[]? Solve3(double[,] m, double[] v)
+    {
+        double Det(double[,] x) =>
+            x[0, 0] * (x[1, 1] * x[2, 2] - x[1, 2] * x[2, 1]) - x[0, 1] * (x[1, 0] * x[2, 2] - x[1, 2] * x[2, 0]) + x[0, 2] * (x[1, 0] * x[2, 1] - x[1, 1] * x[2, 0]);
+        var det = Det(m);
+        if (Math.Abs(det) < 1e-12) return null;
+        var r = new double[3];
+        for (var c = 0; c < 3; c++)
+        {
+            var t = (double[,])m.Clone();
+            for (var i = 0; i < 3; i++) t[i, c] = v[i];
+            r[c] = Det(t) / det;
+        }
+        return r;
+    }
+
+    /// <summary>
+    /// Refines the travel axis: the direction (within ±12° of the first guess) for which the
+    /// rays of all tracked points meet best. A small axis error is the main source of a
+    /// systematic size error, so this matters more than adding frames.
+    /// </summary>
+    public static Vec3 RefineAxis(IReadOnlyList<IReadOnlyList<Vec3>> tracks, Vec3 axis, double stepM)
+    {
+        axis = axis.Normalized();
+        // orthonormal basis around the axis
+        var helper = Math.Abs(axis.Y) < 0.9 ? new Vec3(0, 1, 0) : new Vec3(1, 0, 0);
+        var e1 = Cross(axis, helper).Normalized(); var e2 = Cross(axis, e1).Normalized();
+        double Cost(Vec3 ax) => tracks.Sum(t => { var (p, rms) = Intersect(t, ax, stepM); return rms / Math.Max(p.Length, 0.05); });
+        var best = axis; var bestCost = Cost(axis);
+        foreach (var stepDeg in new[] { 3.0, 1.0, 0.25 })
+        {
+            var center = best;
+            for (var i = -4; i <= 4; i++)
+                for (var j = -4; j <= 4; j++)
+                {
+                    double ai = i * stepDeg * Math.PI / 180, aj = j * stepDeg * Math.PI / 180;
+                    if (Vec3.AngleDeg(center + e1 * Math.Tan(ai) + e2 * Math.Tan(aj), axis) > 12) continue;
+                    var cand = (center + e1 * Math.Tan(ai) + e2 * Math.Tan(aj)).Normalized();
+                    var c = Cost(cand);
+                    if (c < bestCost) { bestCost = c; best = cand; }
+                }
+        }
+        return best;
+    }
+
+    private static Vec3 Cross(Vec3 a, Vec3 b) => new(a.Y * b.Z - a.Z * b.Y, a.Z * b.X - a.X * b.Z, a.X * b.Y - a.Y * b.X);
+
+    /// <summary>
+    /// Full estimate: follows the rectangle's four corners and centre, refines the blade axis,
+    /// puts each corner in 3D and measures the edges directly (works on sloped surfaces too).
+    /// The spread is how much the size changes between using the first half of the frames
+    /// and all of them — a direct check of the result's stability.
+    /// Falls back to centre range + angular size when corners cannot be followed.
+    /// </summary>
     public static SizeEstimate? Estimate(IReadOnlyList<GrayImage> frames, EquirectRect rect, double stepM)
     {
-        if (frames.Count < 3) return null;
+        if (frames.Count < 4) return null;
         var axis = TravelAxis(frames[0]);
-        var (dirs, score) = Track(frames, rect.CenterDirection());
-        if (score < 0.8) return null;
-        if (Triangulate(dirs, axis, stepM) is not { } tri) return null;
-        var (w, l) = Size(rect, tri.RangeM, tri.Axis);
-        return new SizeEstimate(tri.RangeM, w, l, score, tri.SpreadPercent);
+        var (center, cScore) = Track(frames, rect.CenterDirection());
+        if (cScore < 0.75) return null;
+        // fix the sign: points move away from the direction of travel
+        if (Vec3.AngleDeg(center[^1], axis) < Vec3.AngleDeg(center[0], axis)) axis = axis * -1;
+
+        var corners = rect.Corners.Select(c => Track(frames, c.ToDirection())).ToList();
+        var good = corners.All(c => c.MinScore >= 0.75);
+        var tracks = new List<IReadOnlyList<Vec3>> { center };
+        if (good) tracks.AddRange(corners.Select(c => (IReadOnlyList<Vec3>)c.Directions));
+        axis = RefineAxis(tracks, axis, stepM);
+
+        (double W, double L, double R) Measure(int n)
+        {
+            List<Vec3> Take(IReadOnlyList<Vec3> d) => d.Take(n).ToList();
+            var (cp, _) = Intersect(Take(center), axis, stepM);
+            if (!good)
+            {
+                var (w0, l0) = Size(rect, cp.Length, axis);
+                return (w0, l0, cp.Length);
+            }
+            var pts = corners.Select(c => Intersect(Take(c.Directions), axis, stepM).Point).ToArray();
+            double along0 = pts.Min(p => p.Dot(axis)), along1 = pts.Max(p => p.Dot(axis));
+            double across = 0;
+            for (var i = 0; i < 4; i++)
+                for (var j = i + 1; j < 4; j++)
+                {
+                    var d = new Vec3(pts[i].X - pts[j].X, pts[i].Y - pts[j].Y, pts[i].Z - pts[j].Z);
+                    across = Math.Max(across, (d + axis * -d.Dot(axis)).Length);
+                }
+            var (ws, ls) = Size(rect, cp.Length, axis);
+            // A corner that slid onto the wrong texture shows up as a size far from what the
+            // centre range and the drawn angles allow; then trust the centre only.
+            static bool Off(double a, double b) => a > 2 * b + 20 || b > 2 * a + 20;
+            if (Off(across * 1000, ws) || Off((along1 - along0) * 1000, ls)) return (ws, ls, cp.Length);
+            return (across * 1000, (along1 - along0) * 1000, cp.Length);
+        }
+
+        var all = Measure(frames.Count);
+        var half = Measure(Math.Max(4, frames.Count / 2 + 1));
+        var spread = 100 * Math.Max(Math.Abs(all.W - half.W) / Math.Max(all.W, 1), Math.Abs(all.L - half.L) / Math.Max(all.L, 1));
+        var score = good ? Math.Min(cScore, corners.Min(c => c.MinScore)) : cScore;
+        return new SizeEstimate(all.R, all.W, all.L, score, spread);
     }
 
     // ---- helpers ----------------------------------------------------------------------------

@@ -44,7 +44,7 @@ public sealed class ReviewWindow : Window
 
     public ReviewWindow()
     {
-        Title = "İnceleme (360°) – sürüm 4"; Width = 1500; Height = 900; Background = new SolidColorBrush(Color.FromRgb(11, 18, 32));
+        Title = "İnceleme (360°) – sürüm 5"; Width = 1500; Height = 900; Background = new SolidColorBrush(Color.FromRgb(11, 18, 32));
 
         Button B(string text, RoutedEventHandler h)
         {
@@ -53,6 +53,7 @@ public sealed class ReviewWindow : Window
         }
         var bar = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(8) };
         bar.Children.Add(B("Video aç…", async (_, _) => await OpenVideo()));
+        bar.Children.Add(B("360 oluştur…", async (_, _) => await StitchFolder()));
         bar.Children.Add(_play);
         bar.Children.Add(B("−1 sn", async (_, _) => await SeekTo(_current - 1)));
         bar.Children.Add(B("+1 sn", async (_, _) => await SeekTo(_current + 1)));
@@ -84,16 +85,50 @@ public sealed class ReviewWindow : Window
         _view.RectangleDrawn += OnRectangleDrawn;
         CompositionTarget.Rendering += OnRendering;
         PreviewKeyDown += OnKey;
-        Closed += (_, _) => { _prepCts?.Cancel(); CompositionTarget.Rendering -= OnRendering; _source.Dispose(); };
+        Closed += (_, _) => { _prepCts?.Cancel(); _stitchCts?.Cancel(); CompositionTarget.Rendering -= OnRendering; _source.Dispose(); };
         _status.Text = "Video aç: Studio'dan çıkan …-360.mp4. Sürükle: bak · Tekerlek: yakınlaş · Shift+sürükle veya İşaretle (R): bulgu işaretle.";
     }
 
     // ---- loading ------------------------------------------------------------------------------
 
-    private async Task OpenVideo()
+    private CancellationTokenSource? _stitchCts;
+
+    /// <summary>Picks a recording folder (two lens files) and makes its 360 video with MediaSDK, then opens it.</summary>
+    private async Task StitchFolder()
     {
-        var dlg = new OpenFileDialog { Filter = "360 video (*.mp4;*.mov)|*.mp4;*.mov|Tümü|*.*" };
+        if (Stitching.MediaSdkStitcher.StitcherPath() is null)
+        {
+            MessageBox.Show(this, "MediaSDK bulunamadı. Uygulama klasöründe MediaSDK\\MediaSDKTest.exe olmalı.", "360 oluştur");
+            return;
+        }
+        var dlg = new OpenFolderDialog { Title = "Kayıt klasörünü seç (VID_…_00_ ve VID_…_10_ dosyaları)" };
         if (dlg.ShowDialog(this) != true) return;
+        var set = Windspection.Core.Insta360.RecordingScanner.Scan(dlg.FolderName, recursive: false).FirstOrDefault(s => s.CanStitch);
+        if (set is null) { MessageBox.Show(this, "Bu klasörde iki lens dosyası bulunamadı.", "360 oluştur"); return; }
+        var output = Stitching.MediaSdkStitcher.OutputPathFor(set);
+        _stitchCts?.Cancel(); _stitchCts = new CancellationTokenSource();
+        var started = DateTime.Now;
+        try
+        {
+            _status.Text = $"360 oluşturuluyor: {Path.GetFileName(output)} (%0)";
+            await Stitching.MediaSdkStitcher.StitchAsync(set, output, 5888, 2944,
+                new Progress<int>(pct => _status.Text = $"360 oluşturuluyor: {Path.GetFileName(output)} (%{pct}, {(DateTime.Now - started):mm\\:ss})"), _stitchCts.Token);
+            _status.Text = $"360 hazır: {output} ({(DateTime.Now - started):mm\\:ss}).";
+            await OpenVideo(output);
+        }
+        catch (OperationCanceledException) { _status.Text = "360 oluşturma durduruldu."; }
+        catch (Exception ex) { _status.Text = ex.Message; MessageBox.Show(this, ex.Message, "360 oluştur"); }
+    }
+
+    private async Task OpenVideo(string? path = null)
+    {
+        if (path is null)
+        {
+            var pick = new OpenFileDialog { Filter = "360 video (*.mp4;*.mov)|*.mp4;*.mov|Tümü|*.*" };
+            if (pick.ShowDialog(this) != true) return;
+            path = pick.FileName;
+        }
+        var dlg = new { FileName = path };
         await Pause();
         try { _info = await FfmpegFrameSource.ProbeAsync(dlg.FileName); }
         catch (Exception ex) { MessageBox.Show(this, "Video okunamadı (ffprobe gerekli):\n" + ex.Message, "Hata"); return; }
@@ -101,7 +136,7 @@ public sealed class ReviewWindow : Window
         _recording.Width = _info.Width; _recording.Height = _info.Height;
         _recording.FrameRate = _info.Fps; _recording.DurationSeconds = _info.DurationSeconds;
         _timeline.Maximum = _info.DurationSeconds;
-        Title = $"İnceleme (360°) – sürüm 4 – {Path.GetFileName(dlg.FileName)}";
+        Title = $"İnceleme (360°) – sürüm 5 – {Path.GetFileName(dlg.FileName)}";
         _status.Text = $"{_info.Width}×{_info.Height}, {_info.Fps:0.##} fps, {TimeSpan.FromSeconds(_info.DurationSeconds):mm\\:ss}";
         _ = PrepareDistanceAsync(dlg.FileName);
         await SeekTo(0);
@@ -259,7 +294,7 @@ public sealed class ReviewWindow : Window
         if (_recording.MasterPath is null || _info is null || _curve is null) return null;
         var speed = _curve.SpeedAt(FindingFactory.LensTime(_recording, time));
         if (speed is null) return null;
-        const int count = 9, every = 3;
+        const int count = 15, every = 2;   // ≈1 s of travel, ~0.4 m at the usual speed
         var step = speed.Value * every / _info.Fps;
         try
         {
