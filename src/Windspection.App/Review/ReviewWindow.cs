@@ -28,6 +28,7 @@ public sealed class ReviewWindow : Window
     private readonly Slider _timeline = new() { Minimum = 0, Margin = new Thickness(8, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
     private readonly TextBlock _time = new() { Foreground = Brushes.White, VerticalAlignment = VerticalAlignment.Center, Width = 150 };
     private readonly TextBlock _status = new() { Foreground = Brushes.LightGray, Margin = new Thickness(8, 4, 8, 4) };
+    private readonly TextBlock _distanceStatus = new() { Foreground = Brushes.LightGray, Margin = new Thickness(8, 4, 8, 4), HorizontalAlignment = HorizontalAlignment.Right };
     private readonly ToggleButton _drawToggle = new() { Content = "✚ İşaretle (R)", Padding = new Thickness(10, 4, 10, 4), Margin = new Thickness(0, 0, 6, 0) };
     private readonly Button _play = new() { Content = "▶", Width = 40, Margin = new Thickness(0, 0, 6, 0) };
     private readonly ListBox _list = new() { Background = new SolidColorBrush(Color.FromRgb(17, 24, 39)), Foreground = Brushes.White, BorderThickness = new Thickness(0) };
@@ -44,7 +45,7 @@ public sealed class ReviewWindow : Window
 
     public ReviewWindow()
     {
-        Title = "İnceleme (360°) – sürüm 5"; Width = 1500; Height = 900; Background = new SolidColorBrush(Color.FromRgb(11, 18, 32));
+        Title = $"İnceleme (360°) – {AppVersion.Label}"; Width = 1500; Height = 900; Background = new SolidColorBrush(Color.FromRgb(11, 18, 32));
 
         Button B(string text, RoutedEventHandler h)
         {
@@ -52,8 +53,8 @@ public sealed class ReviewWindow : Window
             b.Click += h; return b;
         }
         var bar = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(8) };
-        bar.Children.Add(B("Video aç…", async (_, _) => await OpenVideo()));
-        bar.Children.Add(B("360 oluştur…", async (_, _) => await StitchFolder()));
+        bar.Children.Add(B("Kayıtlar / 360 oluştur…", (_, _) => ShowRecordings()));
+        bar.Children.Add(B("Dosyadan aç…", async (_, _) => await OpenAsync()));
         bar.Children.Add(_play);
         bar.Children.Add(B("−1 sn", async (_, _) => await SeekTo(_current - 1)));
         bar.Children.Add(B("+1 sn", async (_, _) => await SeekTo(_current + 1)));
@@ -77,50 +78,45 @@ public sealed class ReviewWindow : Window
         side.Children.Add(_list);
         _list.MouseDoubleClick += async (_, _) => { if (_list.SelectedItem is ListBoxItem { Tag: Finding f }) await GoTo(f); };
 
+        var statusBar = new DockPanel();
+        DockPanel.SetDock(_distanceStatus, Dock.Right);
+        statusBar.Children.Add(_distanceStatus); statusBar.Children.Add(_status);
         var root = new DockPanel();
-        DockPanel.SetDock(bar, Dock.Top); DockPanel.SetDock(_status, Dock.Bottom); DockPanel.SetDock(bottom, Dock.Bottom); DockPanel.SetDock(side, Dock.Right);
-        root.Children.Add(bar); root.Children.Add(_status); root.Children.Add(bottom); root.Children.Add(side); root.Children.Add(_view);
+        DockPanel.SetDock(bar, Dock.Top); DockPanel.SetDock(statusBar, Dock.Bottom); DockPanel.SetDock(bottom, Dock.Bottom); DockPanel.SetDock(side, Dock.Right);
+        root.Children.Add(bar); root.Children.Add(statusBar); root.Children.Add(bottom); root.Children.Add(side); root.Children.Add(_view);
         Content = root;
 
         _view.RectangleDrawn += OnRectangleDrawn;
         CompositionTarget.Rendering += OnRendering;
         PreviewKeyDown += OnKey;
-        Closed += (_, _) => { _prepCts?.Cancel(); _stitchCts?.Cancel(); CompositionTarget.Rendering -= OnRendering; _source.Dispose(); };
-        _status.Text = "Video aç: Studio'dan çıkan …-360.mp4. Sürükle: bak · Tekerlek: yakınlaş · Shift+sürükle veya İşaretle (R): bulgu işaretle.";
+        Closed += (_, _) => { _prepCts?.Cancel(); CompositionTarget.Rendering -= OnRendering; _source.Dispose(); };
+        Loaded += async (_, _) =>
+        {
+            if (OpenOnLoad is { } p) await OpenAsync(p);
+            else if (_recording.MasterPath is null) ShowRecordings();
+        };
+        _status.Text = "Kayıtlar listesinden bir 360 video aç. Sürükle: bak · Tekerlek: yakınlaş · Shift+sürükle veya İşaretle (R): bulgu işaretle.";
+        _distanceStatus.Text = "Metraj: video açılmadı";
     }
 
     // ---- loading ------------------------------------------------------------------------------
 
-    private CancellationTokenSource? _stitchCts;
+    /// <summary>Video to open as soon as the window is shown (from the recordings list).</summary>
+    public string? OpenOnLoad { get; init; }
 
-    /// <summary>Picks a recording folder (two lens files) and makes its 360 video with MediaSDK, then opens it.</summary>
-    private async Task StitchFolder()
-    {
-        if (Stitching.MediaSdkStitcher.StitcherPath() is null)
+    private void ShowRecordings() =>
+        Recordings.RecordingsWindow.ShowFor(path =>
         {
-            MessageBox.Show(this, "MediaSDK bulunamadı. Uygulama klasöründe MediaSDK\\MediaSDKTest.exe olmalı.", "360 oluştur");
-            return;
-        }
-        var dlg = new OpenFolderDialog { Title = "Kayıt klasörünü seç (VID_…_00_ ve VID_…_10_ dosyaları)" };
-        if (dlg.ShowDialog(this) != true) return;
-        var set = Windspection.Core.Insta360.RecordingScanner.Scan(dlg.FolderName, recursive: false).FirstOrDefault(s => s.CanStitch);
-        if (set is null) { MessageBox.Show(this, "Bu klasörde iki lens dosyası bulunamadı.", "360 oluştur"); return; }
-        var output = Stitching.MediaSdkStitcher.OutputPathFor(set);
-        _stitchCts?.Cancel(); _stitchCts = new CancellationTokenSource();
-        var started = DateTime.Now;
-        try
-        {
-            _status.Text = $"360 oluşturuluyor: {Path.GetFileName(output)} (%0)";
-            await Stitching.MediaSdkStitcher.StitchAsync(set, output, 5888, 2944,
-                new Progress<int>(pct => _status.Text = $"360 oluşturuluyor: {Path.GetFileName(output)} (%{pct}, {(DateTime.Now - started):mm\\:ss})"), _stitchCts.Token);
-            _status.Text = $"360 hazır: {output} ({(DateTime.Now - started):mm\\:ss}).";
-            await OpenVideo(output);
-        }
-        catch (OperationCanceledException) { _status.Text = "360 oluşturma durduruldu."; }
-        catch (Exception ex) { _status.Text = ex.Message; MessageBox.Show(this, ex.Message, "360 oluştur"); }
-    }
+            if (!IsVisible)   // this review was closed meanwhile: open a new one
+            {
+                new ReviewWindow { Owner = Application.Current.MainWindow, OpenOnLoad = path }.Show();
+                return;
+            }
+            Activate();
+            _ = OpenAsync(path);
+        });
 
-    private async Task OpenVideo(string? path = null)
+    public async Task OpenAsync(string? path = null)
     {
         if (path is null)
         {
@@ -136,13 +132,14 @@ public sealed class ReviewWindow : Window
         _recording.Width = _info.Width; _recording.Height = _info.Height;
         _recording.FrameRate = _info.Fps; _recording.DurationSeconds = _info.DurationSeconds;
         _timeline.Maximum = _info.DurationSeconds;
-        Title = $"İnceleme (360°) – sürüm 5 – {Path.GetFileName(dlg.FileName)}";
+        Title = $"İnceleme (360°) – {AppVersion.Label} – {Path.GetFileName(dlg.FileName)}";
         _status.Text = $"{_info.Width}×{_info.Height}, {_info.Fps:0.##} fps, {TimeSpan.FromSeconds(_info.DurationSeconds):mm\\:ss}";
         _ = PrepareDistanceAsync(dlg.FileName);
         await SeekTo(0);
     }
 
     private CancellationTokenSource? _prepCts;
+    private string _distanceMissing = "Video açılmadı.";
 
     /// <summary>
     /// Reads the robot display from the rear-lens file next to the video, in the background.
@@ -155,29 +152,41 @@ public sealed class ReviewWindow : Window
         _prepCts = new CancellationTokenSource();
         var ct = _prepCts.Token;
         _curve = null;
+        _distanceMissing = "Metraj hazırlanıyor; bitince boş mesafeler kendiliğinden dolar.";
         var lens = LcdPreparation.FindRearLens(masterPath);
         if (lens is null)
         {
-            _status.Text = "Metraj: videonun klasöründe arka lens dosyası (VID_…_10_…insv) yok; metraj elle girilecek.";
+            _distanceMissing = "Videonun klasöründe arka lens dosyası (VID_…_10_…insv) yok, robot ekranı okunamıyor. Elle yaz.";
+            _distanceStatus.Text = "Metraj: arka lens dosyası yok (elle)";
             return;
         }
         try
         {
-            var result = LcdPreparation.TryLoadCached(lens)
-                         ?? await LcdPreparation.RunAsync(masterPath, lens, new Progress<string>(m => _status.Text = m), ct);
+            var result = await LcdPreparation.PrepareAsync(masterPath, lens, new Progress<string>(m => _distanceStatus.Text = m), ct);
             if (ct.IsCancellationRequested) return;
             _recording.MasterOffsetSeconds = result.MasterOffsetSeconds;
             _curve = new DistanceCurve(result.Samples);
-            var first = result.Samples.FirstOrDefault()?.TimeSeconds - result.MasterOffsetSeconds;
-            var last = result.Samples.LastOrDefault()?.TimeSeconds - result.MasterOffsetSeconds;
-            _status.Text = result.Samples.Count == 0
-                ? "Metraj: robot ekranı okunamadı; metraj elle girilecek."
-                : $"Metraj hazır: {result.Samples.Count} ekran okuması ({TimeSpan.FromSeconds(Math.Max(0, first ?? 0)):mm\\:ss}–{TimeSpan.FromSeconds(Math.Max(0, last ?? 0)):mm\\:ss}), Studio kayması {result.MasterOffsetSeconds:0.0} sn.";
+            if (result.Samples.Count == 0)
+            {
+                _distanceMissing = "Robot ekranı bu kayıtta okunamadı. Elle yaz.";
+                _distanceStatus.Text = "Metraj: ekran okunamadı (elle)";
+            }
+            else
+            {
+                var first = TimeSpan.FromSeconds(Math.Max(0, result.Samples[0].TimeSeconds - result.MasterOffsetSeconds));
+                var last = TimeSpan.FromSeconds(Math.Max(0, result.Samples[^1].TimeSeconds - result.MasterOffsetSeconds));
+                _distanceMissing = $"Bu an ekran okumalarının dışında (metraj {first:mm\\:ss}–{last:mm\\:ss} arası var; başta ve uçta ekran parlıyor). Elle yaz.";
+                _distanceStatus.Text = $"Metraj hazır: {first:mm\\:ss}–{last:mm\\:ss} · {result.Samples.Count} okuma · kayma {result.MasterOffsetSeconds:0.0} sn";
+            }
             FillMissingDistances();
             UpdateTimeLabel();
         }
         catch (OperationCanceledException) { }
-        catch (Exception ex) { _status.Text = "Metraj okunamadı: " + ex.Message; }
+        catch (Exception ex)
+        {
+            _distanceMissing = "Metraj okunamadı: " + ex.Message;
+            _distanceStatus.Text = "Metraj okunamadı (ayrıntı: bulgu formunda)";
+        }
     }
 
     /// <summary>Findings drawn before the display was read get their distance now.</summary>
@@ -276,7 +285,7 @@ public sealed class ReviewWindow : Window
         await Pause();
         var draft = FindingFactory.Create(_recording, Guid.Empty, _lastType, view, rect, _current, _curve, _findings);
         var size = EstimateSizeAsync(rect, _current);
-        var dlg = new FindingDialog(draft, _findings, size) { Owner = this };
+        var dlg = new FindingDialog(draft, _findings, size, _distanceMissing) { Owner = this };
         if (dlg.ShowDialog() != true) return;
         _lastType = FindingCatalog.Find(draft.FindingTypeCode) ?? _lastType;
         _findings.Add(draft);

@@ -10,7 +10,11 @@ public partial class MainWindow : Window
     private InspectionListImporter.Result? _list;
     private IReadOnlyList<RecordingFileSet> _files = Array.Empty<RecordingFileSet>();
 
-    public MainWindow() => InitializeComponent();
+    public MainWindow()
+    {
+        InitializeComponent();
+        Title = $"Onna Windspection – {AppVersion.Label}";
+    }
 
     private void OnPickList(object sender, RoutedEventArgs e)
     {
@@ -27,7 +31,7 @@ public partial class MainWindow : Window
 
     private void OnPickFolder(object sender, RoutedEventArgs e)
     {
-        var dlg = new OpenFolderDialog();
+        var dlg = new OpenFolderDialog { Title = "Kamera kartını veya kayıt klasörlerinin bulunduğu klasörü seç", InitialDirectory = Recordings.VideoRoot.Get() ?? "" };
         if (dlg.ShowDialog(this) != true) return;
         _files = RecordingScanner.Scan(dlg.FolderName);
         Refresh();
@@ -55,4 +59,11 @@ public partial class MainWindow : Window
     }
 
     private void OnOpenReview(object sender, RoutedEventArgs e) => new Review.ReviewWindow { Owner = this }.Show();
+
+    private void OnOpenRecordings(object sender, RoutedEventArgs e) =>
+        Recordings.RecordingsWindow.ShowFor(path =>
+        {
+            var review = new Review.ReviewWindow { Owner = this, OpenOnLoad = path };
+            review.Show();
+        });
 }

@@ -31,23 +31,60 @@ public static class LcdPreparation
         return RecordingScanner.Scan(dir, recursive: false).Select(s => s.Lens1).FirstOrDefault(p => p is not null);
     }
 
-    private static string CachePath(string lensPath)
+    // v2: one-digit display layout ("+D.DD" below 10 m), glare rejection, local outlier filter.
+    private const string ReaderVersion = "v2";
+
+    private static string CachePath(string kind, params string[] files)
     {
-        var fi = new FileInfo(lensPath);
-        var key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"{fi.FullName}|{fi.Length}|{fi.LastWriteTimeUtc.Ticks}|v1")))[..16];
+        var parts = files.Select(f => { var fi = new FileInfo(f); return $"{fi.FullName}|{fi.Length}|{fi.LastWriteTimeUtc.Ticks}"; });
+        var key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join("|", parts) + "|" + kind + ReaderVersion)))[..16];
         var dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Windspection", "lcd");
         Directory.CreateDirectory(dir);
-        return Path.Combine(dir, key + ".json");
+        return Path.Combine(dir, $"{kind}-{key}.json");
     }
 
-    public static LcdResult? TryLoadCached(string lensPath)
+    /// <summary>
+    /// Display readings belong to the lens file; the time offset belongs to the pair (video, lens),
+    /// because Studio trims the start and the in-app (MediaSDK) stitch does not. Both are cached
+    /// separately, so opening the other 360 video of the same recording only re-measures the offset.
+    /// </summary>
+    public static async Task<LcdResult> PrepareAsync(string masterPath, string lensPath, IProgress<string> progress, CancellationToken ct)
     {
-        var p = CachePath(lensPath);
-        return File.Exists(p) ? Read(p) : null;
+        var readPath = CachePath("lcd", lensPath);
+        List<DistanceSample> samples; int frames;
+        if (File.Exists(readPath))
+            (samples, frames) = ReadSamples(readPath);
+        else
+        {
+            var reader = new LcdReader(LcdDigitBank.Default());
+            progress.Report("Metraj: robot ekranı okunuyor…");
+            var readings = await Task.Run(() => ReadDisplay(lensPath, reader, progress, ct), ct);
+            samples = LcdReader.Consistent(readings);
+            frames = readings.Count;
+            await File.WriteAllTextAsync(readPath, JsonSerializer.Serialize(new
+            {
+                samples = samples.Select(s => new { t = Math.Round(s.TimeSeconds, 3), m = s.DistanceM, conf = Math.Round(s.Confidence ?? 0, 3) }),
+                frames,
+            }), ct);
+        }
+
+        var offPath = CachePath("offset", masterPath, lensPath);
+        double offset;
+        if (File.Exists(offPath))
+            offset = JsonDocument.Parse(File.ReadAllText(offPath)).RootElement.GetProperty("master_offset_s").GetDouble();
+        else
+        {
+            progress.Report("Metraj: video ile lens arasındaki kayma bulunuyor…");
+            var master = await AudioAsync(masterPath, 120, ct);
+            var lens = await AudioAsync(lensPath, 180, ct);
+            offset = await Task.Run(() => AudioSync.MasterOffsetSeconds(master, lens, 4000), ct);
+            await File.WriteAllTextAsync(offPath, JsonSerializer.Serialize(new { master_offset_s = offset }), ct);
+        }
+        return new LcdResult(samples, offset, frames);
     }
 
-    /// <summary>Reads the same format as tools/lcd-ocr: {"samples":[{"t","m","conf"}], "master_offset_s", "frames"}.</summary>
-    public static LcdResult Read(string path)
+    /// <summary>Reads the same format as tools/lcd-ocr: {"samples":[{"t","m","conf"}], "frames"}.</summary>
+    public static (List<DistanceSample> Samples, int Frames) ReadSamples(string path)
     {
         using var doc = JsonDocument.Parse(File.ReadAllText(path));
         var samples = doc.RootElement.GetProperty("samples").EnumerateArray().Select(s => new DistanceSample
@@ -57,33 +94,8 @@ public static class LcdPreparation
             Confidence = s.TryGetProperty("conf", out var c) ? c.GetDouble() : null,
             Source = DistanceSource.LcdOcr,
         }).ToList();
-        var off = doc.RootElement.TryGetProperty("master_offset_s", out var o) ? o.GetDouble() : 0;
         var frames = doc.RootElement.TryGetProperty("frames", out var f) ? f.GetInt32() : 0;
-        return new LcdResult(samples, off, frames);
-    }
-
-    public static async Task<LcdResult> RunAsync(string masterPath, string lensPath, IProgress<string> progress, CancellationToken ct)
-    {
-        var reader = new LcdReader(LcdDigitBank.Default());
-
-        progress.Report("Metraj: robot ekranı okunuyor…");
-        var readings = await Task.Run(() => ReadDisplay(lensPath, reader, progress, ct), ct);
-        var samples = LcdReader.Consistent(readings);
-
-        progress.Report("Metraj: video ile lens arasındaki kayma bulunuyor…");
-        var master = await AudioAsync(masterPath, 120, ct);
-        var lens = await AudioAsync(lensPath, 180, ct);
-        var offset = await Task.Run(() => AudioSync.MasterOffsetSeconds(master, lens, 4000), ct);
-
-        var result = new LcdResult(samples, offset, readings.Count);
-        var json = JsonSerializer.Serialize(new
-        {
-            samples = samples.Select(s => new { t = Math.Round(s.TimeSeconds, 3), m = s.DistanceM, conf = Math.Round(s.Confidence ?? 0, 3) }),
-            frames = readings.Count,
-            master_offset_s = offset,
-        });
-        await File.WriteAllTextAsync(CachePath(lensPath), json, ct);
-        return result;
+        return (samples, frames);
     }
 
     private static List<(double, double?, double)> ReadDisplay(string lensPath, LcdReader reader, IProgress<string> progress, CancellationToken ct)

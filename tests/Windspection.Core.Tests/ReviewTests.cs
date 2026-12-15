@@ -170,3 +170,20 @@ public class MotionStereoTests
         Assert.InRange(l, w * 1.7, w * 2.3);   // screen-horizontal edge runs along the blade axis
     }
 }
+
+public class LcdFilterTests
+{
+    private static Windspection.Core.Domain.DistanceSample S(double t, double m) =>
+        new() { TimeSeconds = t, DistanceM = m, Confidence = 0.95, Source = Windspection.Core.Domain.DistanceSource.LcdOcr };
+
+    [Fact]
+    public void Decimal_swap_is_dropped_but_steady_drive_is_kept()
+    {
+        // robot at 0.25 m/s; at 45 s the blurred "2.93" was read as "2.03"
+        var s = Enumerable.Range(0, 13).Select(i => S(42 + i * 0.5, 2.2 + 0.125 * i)).ToList();
+        s[6] = S(45, 2.03);
+        var kept = Windspection.Core.Measurement.LcdReader.DropLocalOutliers(s);
+        Assert.Equal(12, kept.Count);
+        Assert.DoesNotContain(kept, k => k.TimeSeconds == 45);
+    }
+}

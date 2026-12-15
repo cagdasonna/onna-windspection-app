@@ -39,8 +39,10 @@ public sealed class LcdReader
     public const string FfmpegCropFilter = "crop=440:260:1140:690,rotate=PI";
     public const int CropWidth = 440, CropHeight = 260;
 
-    // Digit cells in the reference cut: tens, units, tenths, hundredths.
-    private static readonly int[] SlotX = { 124, 154, 207, 237 };
+    // Digit cells in the reference cut. The display writes "+DD.DD m" from 10 m on and
+    // "+D.DD m" below 10 m, where the whole number moves one place to the left.
+    private static readonly int[] SlotsTwoDigit = { 124, 154, 207, 237 };  // tens, units, tenths, hundredths
+    private static readonly int[] SlotsOneDigit = { 124, 177, 207 };       // units, tenths, hundredths
     private const int SlotY = 92, Cell = 30, Margin = 4, MaxShift = 24;
 
     private readonly LcdDigitBank _bank;
@@ -87,14 +89,16 @@ public sealed class LcdReader
     }
 
     /// <summary>The four digit cells (with a small margin to absorb leftover shift).</summary>
-    public float[][] Cells(GrayImage im, int dx, int dy, int margin = Margin)
+    public float[][] Cells(GrayImage im, int dx, int dy, int margin = Margin) => Cells(im, dx, dy, SlotsTwoDigit, margin);
+
+    private static float[][] Cells(GrayImage im, int dx, int dy, int[] slots, int margin)
     {
         var size = Cell + 2 * margin;
-        var cells = new float[4][];
-        for (var k = 0; k < 4; k++)
+        var cells = new float[slots.Length][];
+        for (var k = 0; k < slots.Length; k++)
         {
             var c = new float[size * size];
-            int x0 = SlotX[k] + dx - margin, y0 = SlotY + dy - margin;
+            int x0 = slots[k] + dx - margin, y0 = SlotY + dy - margin;
             for (var y = 0; y < size; y++)
                 for (var x = 0; x < size; x++)
                     c[y * size + x] = im[Math.Clamp(x0 + x, 0, im.Width - 1), Math.Clamp(y0 + y, 0, im.Height - 1)];
@@ -103,13 +107,15 @@ public sealed class LcdReader
         return cells;
     }
 
-    /// <summary>Adds the digits of a cut whose display value is known (e.g. "+30.96").</summary>
+    /// <summary>Adds the digits of a cut whose display value is known (e.g. "+30.96" or "+8.12").</summary>
     public void Learn(GrayImage im, string text)
     {
         var (dx, dy, _) = Register(im);
-        var digits = text.TrimStart('+').Replace(".", "").PadLeft(4, ' ');
-        var cells = Cells(im, dx, dy, 0);
-        for (var k = 0; k < 4; k++) _bank.Add(digits[k] == ' ' ? 'b' : digits[k], cells[k]);
+        var digits = text.TrimStart('+').Replace(".", "");
+        var slots = digits.Length == 3 ? SlotsOneDigit : SlotsTwoDigit;
+        if (digits.Length != slots.Length) throw new ArgumentException($"Beklenen biçim +D.DD veya +DD.DD: {text}");
+        var cells = Cells(im, dx, dy, slots, 0);
+        for (var k = 0; k < slots.Length; k++) _bank.Add(digits[k], cells[k]);
     }
 
     /// <summary>Reads one cut. Null when the display is dark, out of place or unreadable.</summary>
@@ -118,19 +124,65 @@ public sealed class LcdReader
         if (im.Mean() < 20) return (null, 0);
         var (dx, dy, _) = Register(im);
         if (Math.Abs(dx) >= MaxShift || Math.Abs(dy) >= MaxShift) return (null, 0);
-        var cells = Cells(im, dx, dy);
-        var text = new System.Text.StringBuilder();
+        // Blown-out display (bright backlight against the dark blade, glare at the tip): unreadable.
+        if (SaturatedFraction(im, dx, dy) >= 0.25) return (null, 0);
+        // Below 10 m the left half of the units cell of "+DD.DD" holds only the gap before the
+        // decimal point. A narrow "1" in that place looks the same, so then both layouts are tried.
+        var two = ReadLayout(im, dx, dy, SlotsTwoDigit);
+        if (GapRatio(im, dx, dy) >= 0.2) return two.Meters is null ? (null, 0) : two;
+        var one = ReadLayout(im, dx, dy, SlotsOneDigit);
+        var best = one.Confidence >= two.Confidence ? one : two;
+        return best.Meters is null ? (null, 0) : best;
+    }
+
+    /// <summary>Share of fully saturated pixels on the distance line.</summary>
+    internal static double SaturatedFraction(GrayImage im, int dx, int dy)
+    {
+        int n = 0, sat = 0;
+        for (var y = SlotY; y < SlotY + Cell; y++)
+            for (var x = 100; x < 300; x++) { n++; if (Px(im, x + dx, y + dy) >= 250) sat++; }
+        return (double)sat / n;
+    }
+
+    /// <summary>
+    /// Brightness of the upper left part of the units cell, between background (0) and lit
+    /// segments (1): about 0.1 when the display shows "+D.DD", 0.5–0.9 for "+DD.DD".
+    /// </summary>
+    internal static double GapRatio(GrayImage im, int dx, int dy)
+    {
+        var lit = Percentile(im, SlotsTwoDigit[0] + dx, SlotY + dy, Cell, Cell, 0.9);
+        var bg = Percentile(im, 90 + dx, 60 + dy, 210, 100, 0.1);
+        double sum = 0; var n = 0;
+        for (var y = SlotY; y < SlotY + 12; y++)
+            for (var x = 157; x < 172; x++) { sum += Px(im, x + dx, y + dy); n++; }
+        return (sum / n - bg) / Math.Max(lit - bg, 1);
+    }
+
+    private static byte Px(GrayImage im, int x, int y) => im[Math.Clamp(x, 0, im.Width - 1), Math.Clamp(y, 0, im.Height - 1)];
+
+    private static double Percentile(GrayImage im, int x0, int y0, int w, int h, double q)
+    {
+        var hist = new int[256];
+        for (var y = y0; y < y0 + h; y++)
+            for (var x = x0; x < x0 + w; x++) hist[Px(im, x, y)]++;
+        var target = q * w * h; var acc = 0;
+        for (var v = 0; v < 256; v++) { acc += hist[v]; if (acc >= target) return v; }
+        return 255;
+    }
+
+    private (double? Meters, double Confidence) ReadLayout(GrayImage im, int dx, int dy, int[] slots)
+    {
+        var cells = Cells(im, dx, dy, slots, Margin);
+        var value = 0;
         var conf = 1.0;
-        for (var k = 0; k < 4; k++)
+        for (var k = 0; k < slots.Length; k++)
         {
             var (ch, score) = Classify(cells[k], Cell + 2 * Margin);
-            if (ch != 'b') text.Append(ch);
-            else if (k > 0) return (null, 0);       // only the tens digit may be blank
-            if (k == 1) text.Append('.');
+            if (ch is < '0' or > '9') return (null, 0);
+            value = value * 10 + (ch - '0');
             conf = Math.Min(conf, score);
         }
-        return double.TryParse(text.ToString(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var m)
-            ? (m, conf) : (null, 0);
+        return (value / 100.0, conf);
     }
 
     private (char, double) Classify(float[] window, int size)
@@ -188,7 +240,24 @@ public sealed class LcdReader
             if (support >= minSupport)
                 keep.Add(new DistanceSample { TimeSeconds = a.Time, DistanceM = a.M, Confidence = a.Confidence, Source = DistanceSource.LcdOcr });
         }
-        return DrivableIslands(keep);
+        return DropLocalOutliers(DrivableIslands(keep));
+    }
+
+    /// <summary>
+    /// Drops readings that stand off the median of their neighbours (±<paramref name="halfWindow"/> s)
+    /// by more than <paramref name="tolerance"/> m: blurred 0/9 or 3/8 swaps in the decimals.
+    /// </summary>
+    public static List<DistanceSample> DropLocalOutliers(List<DistanceSample> s, double halfWindow = 2.5, double tolerance = 0.5)
+    {
+        var keep = new List<DistanceSample>();
+        foreach (var a in s)
+        {
+            var near = s.Where(b => Math.Abs(b.TimeSeconds - a.TimeSeconds) <= halfWindow).Select(b => b.DistanceM).OrderBy(v => v).ToList();
+            if (near.Count < 3) { keep.Add(a); continue; }
+            var median = near.Count % 2 == 1 ? near[near.Count / 2] : (near[near.Count / 2 - 1] + near[near.Count / 2]) / 2;
+            if (Math.Abs(a.DistanceM - median) <= tolerance) keep.Add(a);
+        }
+        return keep;
     }
 
     /// <summary>

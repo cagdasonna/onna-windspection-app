@@ -27,7 +27,7 @@ public sealed class FindingDialog : Window
     private MeasurementMethod _lcdMethod;
     private readonly TextBox _description = new() { AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, Height = 90, Margin = new Thickness(0, 0, 0, 12) };
 
-    public FindingDialog(Finding draft, IReadOnlyList<Finding> existingInSection, Task<SizeEstimate?>? sizeEstimate = null)
+    public FindingDialog(Finding draft, IReadOnlyList<Finding> existingInSection, Task<SizeEstimate?>? sizeEstimate = null, string? missingDistanceNote = null)
     {
         _f = draft; _existing = existingInSection;
         Title = "Yeni bulgu"; Width = 420; SizeToContent = SizeToContent.Height;
@@ -43,7 +43,7 @@ public sealed class FindingDialog : Window
         {
             MeasurementMethod.LcdOcr => "Robot ekranından okundu (±0,5 sn).",
             MeasurementMethod.Interpolated => "Yakında ekran okuması yok: iki okuma arasından tahmin. Kontrol et.",
-            _ => "Bu an için ekran okuması yok (ya da henüz hazırlanıyor). Boş bırakırsan okuma bitince dolar; istersen elle yaz.",
+            _ => missingDistanceNote ?? "Bu an için ekran okuması yok. Elle yaz.",
         };
         _width.Text = draft.WidthMm?.ToString("0", CultureInfo.InvariantCulture) ?? "";
         _length.Text = draft.LengthMm?.ToString("0", CultureInfo.InvariantCulture) ?? "";

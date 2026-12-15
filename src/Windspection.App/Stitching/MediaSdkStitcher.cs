@@ -35,7 +35,7 @@ public static class MediaSdkStitcher
     }
 
     public static async Task<string> StitchAsync(RecordingFileSet set, string output, int width, int height,
-                                                 IProgress<int> progress, CancellationToken ct)
+                                                 IProgress<int> progress, CancellationToken ct, IProgress<string>? log = null)
     {
         var exe = StitcherPath() ?? throw new InvalidOperationException("MediaSDK bulunamadı: uygulama klasöründe MediaSDK\\MediaSDKTest.exe olmalı.");
         if (!set.CanStitch) throw new InvalidOperationException("İki lens dosyası (VID_…_00_ ve VID_…_10_) gerekli.");
@@ -59,7 +59,7 @@ public static class MediaSdkStitcher
 
         using var p = Process.Start(psi) ?? throw new InvalidOperationException("MediaSDK başlatılamadı.");
         using var reg = ct.Register(() => { try { p.Kill(true); } catch { } });
-        var log = new StringBuilder();
+        var text = new StringBuilder();
         string? error = null;
 
         // The stitcher rewrites its progress line with '\r', so read characters, not lines.
@@ -73,19 +73,26 @@ public static class MediaSdkStitcher
                 {
                     var l = line.ToString(); line.Clear();
                     if (l.Length == 0) continue;
-                    log.AppendLine(l);
+                    text.AppendLine(l);
                     var m = Progress.Match(l);
                     if (m.Success) progress.Report(int.Parse(m.Groups[1].Value));
+                    else log?.Report(l);
                     if (l.StartsWith("error:", StringComparison.OrdinalIgnoreCase)) error = l[6..].Trim();
                 }
                 else line.Append((char)c);
             }
         });
-        var errTask = p.StandardError.ReadToEndAsync();
+        var errTask = Task.Run(() =>
+        {
+            var err = new StringBuilder();
+            string? l;
+            while ((l = p.StandardError.ReadLine()) is not null) { err.AppendLine(l); log?.Report(l); }
+            return err.ToString();
+        });
         await p.WaitForExitAsync(ct);
         await outTask;
-        log.Append(await errTask);
-        File.WriteAllText(output + ".log", log.ToString());
+        text.Append(await errTask);
+        File.WriteAllText(output + ".log", text.ToString());
 
         if (error is not null || p.ExitCode != 0 || !File.Exists(output) || new FileInfo(output).Length == 0)
             throw new InvalidOperationException($"Dikiş başarısız{(error is null ? "" : ": " + error)} (kod {p.ExitCode}). Ayrıntı: {output}.log");

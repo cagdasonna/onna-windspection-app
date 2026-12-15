@@ -1,7 +1,7 @@
 <Window x:Class="Windspection.App.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Onna Windspection – sürüm 5" Width="1280" Height="800" Background="#111827">
+        Title="Onna Windspection" Width="1280" Height="800" Background="#111827">
   <Window.Resources>
     <Style TargetType="TextBlock"><Setter Property="Foreground" Value="#E5E7EB"/></Style>
     <Style TargetType="Button">
@@ -15,6 +15,7 @@
       <TextBlock Text="Panel" Margin="16,6" Opacity="0.5"/>
       <TextBlock Text="İçe aktar ve eşleştir" Margin="16,6" FontWeight="SemiBold"/>
       <Button Content="İnceleme (360°)" Margin="16,6" HorizontalAlignment="Left" Click="OnOpenReview"/>
+      <Button Content="Kayıtlar / 360 oluştur" Margin="16,6" HorizontalAlignment="Left" Click="OnOpenRecordings"/>
       <TextBlock Text="Raporlar" Margin="16,6" Opacity="0.5"/>
       <TextBlock Text="Ayarlar" Margin="16,6" Opacity="0.5"/>
     </StackPanel>

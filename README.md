@@ -32,12 +32,18 @@ dotnet run --project src/Windspection.App
 
 ## İnceleme ekranı (360°)
 
-Ana pencerede **İnceleme (360°)** → **Video aç…** (Studio çıktısı `…-360.mp4`).
+Ana pencerede **İnceleme (360°)** → **Kayıtlar / 360 oluştur** penceresi açılır: video klasöründeki
+(ör. `E:\360-videos`, ilk açılışta uygulamanın üstündeki klasörlerden bulunur, "Klasörü değiştir…" ile
+seçilir) her kayıt klasörü bir satır; **Aç: Studio 360** / **Aç: Uygulama 360** videoyu incelemede açar.
 
 - Sürükle: etrafa bak · Tekerlek: yakınlaş · **Shift+sürükle** veya **R**: dikdörtgen çiz → bulgu formu
 - Space oynat/duraklat · ←/→ 1 sn · listede çift tık: bulgunun zamanına ve bakış yönüne git
-- Metraj: `tools/lcd-ocr` çıktısı (`…-360.lcd.json`) videonun yanındaysa otomatik yüklenir; bulgu
-  ±0,5 sn içindeki ekran okumasını alır, yoksa "tahmin" ya da elle girilir.
+- Metraj: video açılınca arka lens dosyasındaki robot ekranı arka planda okunur (sağ altta durum).
+  Ekran 10 m'nin altında `+D.DD`, üstünde `+DD.DD` yazar; ikisi de okunur. Parlayan (doymuş) kareler
+  ve komşularından sapan okumalar atılır. Okumalar lens dosyası için, Studio/uygulama videosu ile lens
+  arasındaki zaman kayması video için ayrı önbelleklenir (`%LOCALAPPDATA%\Windspection\lcd`).
+  Bulgu ±0,5 sn içindeki okumayı alır, yoksa iki okuma arasından "tahmin"; okuma aralığı dışındaysa
+  formda nedeni yazar ve elle girilir.
 - Gereken: `ffmpeg.exe` uygulama klasöründe veya PATH'te (ffprobe gerekmez). Dağıtım: self-contained win-x64 publish, .NET kurulumu gerekmez.
 - Oynatma 3840×1920'de, duraklatınca kare tam çözünürlükte (≤ 8192 px) yeniden çözülür.
 
@@ -55,7 +61,8 @@ Ana pencerede **İnceleme (360°)** → **Video aç…** (Studio çıktısı `�
 
 Güncelleme: `uygulama\Windspection.App.exe` yerinde değiştirilir; çalışan eski exe önce `eski\` altına taşınır.
 
-**360 oluştur:** İnceleme ekranında **360 oluştur…** → kayıt klasörü. MediaSDK ile 5888×2944 H.265,
+**360 oluştur:** Kayıtlar penceresinde satırdaki **360 oluştur**. Alt panelde ilerleme çubuğu, geçen/kalan
+süre, MediaSDK günlüğü ve **Durdur**; pencere kapatılsa da işlem sürer. MediaSDK ile 5888×2944 H.265,
 FlowState kapalı (görüntü robota sabit). Çıktı: `<klasör adı>-360.mp4` (Studio dosyası varsa `-360-sdk.mp4`), günlük `….log`.
 
 **Boyut (tahmini):** Dikdörtgen çizilince sonraki ~1 sn (15 kare) içinde dört köşe ve merkez takip edilir,
