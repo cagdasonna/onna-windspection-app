@@ -44,7 +44,7 @@ public sealed class ReviewWindow : Window
 
     public ReviewWindow()
     {
-        Title = "İnceleme (360°)"; Width = 1500; Height = 900; Background = new SolidColorBrush(Color.FromRgb(11, 18, 32));
+        Title = "İnceleme (360°) – sürüm 3"; Width = 1500; Height = 900; Background = new SolidColorBrush(Color.FromRgb(11, 18, 32));
 
         Button B(string text, RoutedEventHandler h)
         {
@@ -101,7 +101,7 @@ public sealed class ReviewWindow : Window
         _recording.Width = _info.Width; _recording.Height = _info.Height;
         _recording.FrameRate = _info.Fps; _recording.DurationSeconds = _info.DurationSeconds;
         _timeline.Maximum = _info.DurationSeconds;
-        Title = $"İnceleme (360°) – {Path.GetFileName(dlg.FileName)}";
+        Title = $"İnceleme (360°) – sürüm 3 – {Path.GetFileName(dlg.FileName)}";
         _status.Text = $"{_info.Width}×{_info.Height}, {_info.Fps:0.##} fps, {TimeSpan.FromSeconds(_info.DurationSeconds):mm\\:ss}";
         _ = PrepareDistanceAsync(dlg.FileName);
         await SeekTo(0);
